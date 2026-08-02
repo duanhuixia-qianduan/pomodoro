@@ -328,6 +328,32 @@
   }
   .btn-cancel:hover { background: var(--btn-hover); color: var(--text); }
 
+  /* Non-blocking error / warning toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%) translateY(16px);
+    max-width: min(420px, calc(100vw - 32px));
+    padding: 12px 18px;
+    border-radius: 10px;
+    background: #2a1a1a;
+    border: 1px solid var(--focus);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: center;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    z-index: 100;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
   /* Responsive */
   @media (max-width: 480px) {
     .card {
@@ -420,6 +446,9 @@
   </div>
 </div>
 
+<!-- Error / warning toast -->
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
 <script>
 (function() {
   // ── Constants ──────────────────────────────────────────────────
@@ -471,36 +500,106 @@
     longInterval: 4,
   };
 
+  // ── Error reporting ───────────────────────────────────────────
+  // Degraded features must never fail silently: log the real error for
+  // debugging and tell the user what stopped working.
+  const toastEl = document.getElementById('toast');
+  const reportedOnce = new Set();
+  let toastTimer = null;
+
+  function showToast(message) {
+    if (!toastEl) return;
+    toastEl.textContent = message;
+    toastEl.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 5000);
+  }
+
+  // `key` deduplicates recurring failures (e.g. a beep failing on every tick).
+  function reportError(key, userMessage, error) {
+    console.error('[番茄钟] ' + key + ': ' + userMessage, error);
+    if (reportedOnce.has(key)) return;
+    reportedOnce.add(key);
+    showToast(userMessage);
+  }
+
+  window.addEventListener('error', (e) => {
+    reportError('uncaught', '发生了未知错误，请刷新页面重试。', e.error || e.message);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    reportError('unhandled-rejection', '发生了未知错误，请刷新页面重试。', e.reason);
+  });
+
   // ── DOM refs ──────────────────────────────────────────────────
-  const timerDisplay = document.getElementById('timerDisplay');
-  const timerLabel   = document.getElementById('timerLabel');
-  const btnStart     = document.getElementById('btnStart');
-  const btnReset     = document.getElementById('btnReset');
-  const btnSettings  = document.getElementById('btnSettings');
-  const ringProgress = document.getElementById('ringProgress');
-  const ringGlow     = document.getElementById('ringGlow');
-  const tomatoCount  = document.getElementById('tomatoCount');
-  const tomatoIcon   = document.getElementById('tomatoIcon');
-  const modeTabsContainer = document.getElementById('modeTabs');
+  // Fail loudly on a missing element instead of throwing later with a
+  // cryptic "null is not an object" from an unrelated call site.
+  function mustGetEl(id) {
+    const el = document.getElementById(id);
+    if (!el) throw new Error('页面元素缺失: #' + id);
+    return el;
+  }
+
+  const timerDisplay = mustGetEl('timerDisplay');
+  const timerLabel   = mustGetEl('timerLabel');
+  const btnStart     = mustGetEl('btnStart');
+  const btnReset     = mustGetEl('btnReset');
+  const btnSettings  = mustGetEl('btnSettings');
+  const ringProgress = mustGetEl('ringProgress');
+  const ringGlow     = mustGetEl('ringGlow');
+  const tomatoCount  = mustGetEl('tomatoCount');
+  const tomatoIcon   = mustGetEl('tomatoIcon');
+  const modeTabsContainer = mustGetEl('modeTabs');
   const modeTabsAll  = modeTabsContainer.querySelectorAll('.mode-tab');
-  const settingsOverlay = document.getElementById('settingsOverlay');
-  const setFocus       = document.getElementById('setFocus');
-  const setShortBreak  = document.getElementById('setShortBreak');
-  const setLongBreak   = document.getElementById('setLongBreak');
-  const setLongInterval = document.getElementById('setLongInterval');
-  const btnSave        = document.getElementById('btnSave');
-  const btnCancel      = document.getElementById('btnCancel');
+  const settingsOverlay = mustGetEl('settingsOverlay');
+  const setFocus       = mustGetEl('setFocus');
+  const setShortBreak  = mustGetEl('setShortBreak');
+  const setLongBreak   = mustGetEl('setLongBreak');
+  const setLongInterval = mustGetEl('setLongInterval');
+  const btnSave        = mustGetEl('btnSave');
+  const btnCancel      = mustGetEl('btnCancel');
 
   // ── Audio context ─────────────────────────────────────────────
   let audioCtx = null;
+  let audioDisabled = false;
+
+  // Returns null when Web Audio is unavailable; callers degrade gracefully.
   function getAudioCtx() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioDisabled) return null;
+    if (!audioCtx) {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) {
+        audioDisabled = true;
+        reportError('audio-unsupported', '当前浏览器不支持提示音，计时结束时将没有声音。', null);
+        return null;
+      }
+      try {
+        audioCtx = new Ctor();
+      } catch (err) {
+        audioDisabled = true;
+        reportError('audio-init', '无法初始化提示音，计时结束时将没有声音。', err);
+        return null;
+      }
+    }
     return audioCtx;
   }
 
-  function playBeep(freq, duration, startTime, vol = 0.15) {
+  function resumeAudioCtx() {
+    const ctx = getAudioCtx();
+    if (!ctx || typeof ctx.resume !== 'function') return;
     try {
-      const ctx = getAudioCtx();
+      // resume() returns a promise; an unhandled rejection would be invisible.
+      Promise.resolve(ctx.resume()).catch((err) => {
+        reportError('audio-resume', '提示音被浏览器阻止，请再次点击页面以启用声音。', err);
+      });
+    } catch (err) {
+      reportError('audio-resume', '提示音被浏览器阻止，请再次点击页面以启用声音。', err);
+    }
+  }
+
+  function playBeep(freq, duration, startTime, vol = 0.15) {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -513,29 +612,53 @@
       osc.stop(startTime + duration);
       // Clean up nodes when they finish to prevent accumulation in the audio graph
       osc.onended = () => { osc.disconnect(); gain.disconnect(); };
-    } catch (_) { /* audio not available */ }
+    } catch (err) {
+      reportError('audio-play', '播放提示音失败，计时结束时将没有声音。', err);
+    }
   }
 
   function playAlarm() {
-    try {
-      const ctx = getAudioCtx();
-      const now = ctx.currentTime;
-      playBeep(660, 0.2, now, 0.18);
-      playBeep(880, 0.2, now + 0.22, 0.18);
-      playBeep(1100, 0.4, now + 0.44, 0.2);
-      playBeep(880, 0.2, now + 0.9, 0.15);
-      playBeep(1100, 0.3, now + 1.12, 0.18);
-    } catch (_) { /* audio not available */ }
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    playBeep(660, 0.2, now, 0.18);
+    playBeep(880, 0.2, now + 0.22, 0.18);
+    playBeep(1100, 0.4, now + 0.44, 0.2);
+    playBeep(880, 0.2, now + 0.9, 0.15);
+    playBeep(1100, 0.3, now + 1.12, 0.18);
   }
 
   // ── Notification ──────────────────────────────────────────────
+  // The constructor throws on some platforms (e.g. Chrome on Android),
+  // which would otherwise abort timerComplete() mid-way.
+  function showNotification(title, body) {
+    try {
+      new Notification(title, { body, icon: '🍅', silent: false });
+    } catch (err) {
+      reportError('notification-show', '无法显示桌面通知，请留意页面提示。', err);
+    }
+  }
+
+  function requestNotificationPermission() {
+    try {
+      // requestPermission() rejects on some browsers; catch it explicitly.
+      return Promise.resolve(Notification.requestPermission()).catch((err) => {
+        reportError('notification-permission', '无法获取桌面通知权限，将不会收到通知提醒。', err);
+        return 'denied';
+      });
+    } catch (err) {
+      reportError('notification-permission', '无法获取桌面通知权限，将不会收到通知提醒。', err);
+      return Promise.resolve('denied');
+    }
+  }
+
   function notify(title, body) {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'granted') {
-      new Notification(title, { body, icon: '🍅', silent: false });
+      showNotification(title, body);
     } else if (Notification.permission === 'default') {
-      Notification.requestPermission().then(p => {
-        if (p === 'granted') new Notification(title, { body, icon: '🍅', silent: false });
+      requestNotificationPermission().then(p => {
+        if (p === 'granted') showNotification(title, body);
       });
     }
   }
@@ -550,35 +673,110 @@
   let isRunning = false;
 
   // ── Persistence ───────────────────────────────────────────────
-  function loadSettings() {
+  const SETTINGS_KEY = 'pomodoro_settings';
+  const TODAY_KEY = 'pomodoro_today';
+
+  // localStorage access itself throws when storage is disabled/blocked.
+  function readStorage(key) {
     try {
-      const raw = localStorage.getItem('pomodoro_settings');
-      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    } catch (_) {}
-    return { ...DEFAULT_SETTINGS };
+      return localStorage.getItem(key);
+    } catch (err) {
+      reportError('storage-read', '无法读取本地存储，设置与今日番茄数将不会保留。', err);
+      return null;
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch (err) {
+      reportError('storage-write', '无法保存到本地存储（可能是空间已满或隐私模式），本次改动不会被保留。', err);
+      return false;
+    }
+  }
+
+  function removeStorage(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch (err) {
+      reportError('storage-remove', '无法清理损坏的本地存储数据。', err);
+    }
+  }
+
+  // Corrupt persisted values would otherwise flow into the timer as NaN.
+  function sanitizeSettings(raw) {
+    const bounds = {
+      focus: [1, 120], shortBreak: [1, 60], longBreak: [1, 60], longInterval: [1, 10]
+    };
+    const result = { ...DEFAULT_SETTINGS };
+    let repaired = false;
+
+    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+      const value = Number(raw[key]);
+      const [min, max] = bounds[key];
+      if (Number.isFinite(value) && value >= min && value <= max) {
+        result[key] = Math.round(value);
+      } else if (raw[key] !== undefined) {
+        repaired = true;
+      }
+    }
+
+    if (repaired) {
+      reportError('settings-invalid', '保存的设置无效，已恢复为默认时长。', raw);
+    }
+    return result;
+  }
+
+  function loadSettings() {
+    const raw = readStorage(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      reportError('settings-parse', '保存的设置已损坏，已恢复为默认时长。', err);
+      removeStorage(SETTINGS_KEY);
+      return { ...DEFAULT_SETTINGS };
+    }
+    if (!parsed || typeof parsed !== 'object') {
+      reportError('settings-parse', '保存的设置已损坏，已恢复为默认时长。', parsed);
+      removeStorage(SETTINGS_KEY);
+      return { ...DEFAULT_SETTINGS };
+    }
+    return sanitizeSettings(parsed);
   }
 
   function saveSettings(s) {
-    try { localStorage.setItem('pomodoro_settings', JSON.stringify(s)); } catch (_) {}
+    return writeStorage(SETTINGS_KEY, JSON.stringify(s));
   }
 
   function loadToday() {
+    const raw = readStorage(TODAY_KEY);
+    if (!raw) return 0;
+    let data;
     try {
-      const raw = localStorage.getItem('pomodoro_today');
-      if (raw) {
-        const data = JSON.parse(raw);
-        if (data.date === new Date().toDateString()) return data.count;
-      }
-    } catch (_) {}
-    return 0;
+      data = JSON.parse(raw);
+    } catch (err) {
+      reportError('today-parse', '今日番茄计数已损坏，已重新从 0 开始。', err);
+      removeStorage(TODAY_KEY);
+      return 0;
+    }
+    if (!data || typeof data !== 'object' || data.date !== new Date().toDateString()) return 0;
+
+    const count = Number(data.count);
+    if (!Number.isFinite(count) || count < 0) {
+      reportError('today-invalid', '今日番茄计数已损坏，已重新从 0 开始。', data);
+      removeStorage(TODAY_KEY);
+      return 0;
+    }
+    return Math.floor(count);
   }
 
   function saveToday(count) {
-    try {
-      localStorage.setItem('pomodoro_today', JSON.stringify({
-        date: new Date().toDateString(), count
-      }));
-    } catch (_) {}
+    return writeStorage(TODAY_KEY, JSON.stringify({
+      date: new Date().toDateString(), count
+    }));
   }
 
   // ── Helpers ───────────────────────────────────────────────────
@@ -674,14 +872,20 @@
     modeTabsAll.forEach(t => t.disabled = true);
 
     timerInterval = setInterval(() => {
-      remainingSeconds--;
-      if (remainingSeconds <= 0) {
-        remainingSeconds = 0;
+      // A throw here would silently skip ticks forever; stop and surface it.
+      try {
+        remainingSeconds--;
+        if (remainingSeconds <= 0) {
+          remainingSeconds = 0;
+          updateDisplay();
+          timerComplete();
+          return;
+        }
         updateDisplay();
-        timerComplete();
-        return;
+      } catch (err) {
+        stopTimer();
+        reportError('timer-tick', '计时器出错已停止，请重置后再试。', err);
       }
-      updateDisplay();
     }, 1000);
   }
 
@@ -781,18 +985,26 @@
   }
 
   function applySettings() {
-    settings = {
-      focus:       clamp(setFocus.value, 1, 120, 25),
-      shortBreak:  clamp(setShortBreak.value, 1, 60, 5),
-      longBreak:   clamp(setLongBreak.value, 1, 60, 15),
-      longInterval: clamp(setLongInterval.value, 1, 10, 4),
-    };
+    const inputs = [
+      [setFocus, 'focus', 1, 120, DEFAULT_SETTINGS.focus],
+      [setShortBreak, 'shortBreak', 1, 60, DEFAULT_SETTINGS.shortBreak],
+      [setLongBreak, 'longBreak', 1, 60, DEFAULT_SETTINGS.longBreak],
+      [setLongInterval, 'longInterval', 1, 10, DEFAULT_SETTINGS.longInterval],
+    ];
 
-    // Update inputs to clamped values
-    setFocus.value       = settings.focus;
-    setShortBreak.value  = settings.shortBreak;
-    setLongBreak.value   = settings.longBreak;
-    setLongInterval.value = settings.longInterval;
+    const next = {};
+    let adjusted = false;
+    for (const [input, key, min, max, fallback] of inputs) {
+      const value = clamp(input.value, min, max, fallback);
+      if (String(value) !== String(input.value).trim()) adjusted = true;
+      next[key] = value;
+      // Reflect the clamped value back so the input never shows a rejected entry
+      input.value = value;
+    }
+    settings = next;
+
+    // Tell the user their input was rejected rather than silently overriding it
+    if (adjusted) showToast('部分输入无效或超出范围，已自动调整为有效值。');
 
     saveSettings(settings);
     totalSeconds = settings[currentMode] * 60;
@@ -816,9 +1028,9 @@
   // Single click listener for both notification permission and audio context resume
   document.addEventListener('click', () => {
     if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
+      requestNotificationPermission();
     }
-    try { getAudioCtx().resume(); } catch (_) {}
+    resumeAudioCtx();
   }, { once: true });
 })();
 </script>
