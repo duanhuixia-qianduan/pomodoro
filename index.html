@@ -94,12 +94,14 @@
   .mode-tab:hover { color: var(--text); }
   .mode-tab.active {
     background: var(--card);
-    color: var(--text);
+    color: var(--accent, var(--text));
     box-shadow: 0 2px 8px rgba(0,0,0,0.3);
   }
-  .mode-tab.active.focus-mode   { color: var(--focus); }
-  .mode-tab.active.short-mode   { color: var(--short-break); }
-  .mode-tab.active.long-mode    { color: var(--long-break); }
+
+  /* Per-mode accent colors: every mode-specific rule reads --accent/--accent-glow */
+  .focus-mode { --accent: var(--focus);        --accent-glow: var(--focus-glow); }
+  .short-mode { --accent: var(--short-break);  --accent-glow: var(--short-break-glow); }
+  .long-mode  { --accent: var(--long-break);   --accent-glow: var(--long-break-glow); }
 
   /* Ring container */
   .ring-container {
@@ -185,35 +187,31 @@
     border-radius: 16px;
     font-size: 16px;
     letter-spacing: 1px;
+    background: var(--accent, var(--focus));
+    box-shadow: 0 8px 24px var(--accent-glow, var(--focus-glow));
   }
-  .btn-primary.focus-mode { background: var(--focus); box-shadow: 0 8px 24px var(--focus-glow); }
-  .btn-primary.short-mode { background: var(--short-break); box-shadow: 0 8px 24px var(--short-break-glow); }
-  .btn-primary.long-mode  { background: var(--long-break); box-shadow: 0 8px 24px var(--long-break-glow); }
-  .btn-primary:hover  { filter: brightness(1.1); }
   .btn-primary:active { filter: brightness(0.9); }
 
-  .btn-secondary {
-    padding: 14px 22px;
+  /* Muted buttons share one look and one hover treatment */
+  .btn-secondary, .btn-icon, .btn-cancel {
     background: var(--btn-bg);
     color: var(--text-dim);
   }
-  .btn-secondary:hover { background: var(--btn-hover); color: var(--text); }
+  .btn-secondary:hover, .btn-icon:hover, .btn-cancel:hover {
+    background: var(--btn-hover);
+    color: var(--text);
+  }
+
+  .btn-secondary { padding: 14px 22px; }
 
   .btn-icon {
     width: 44px;
     height: 44px;
-    border-radius: 14px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--btn-bg);
-    color: var(--text-dim);
     font-size: 18px;
-    border: none;
-    cursor: pointer;
-    transition: all 0.2s;
   }
-  .btn-icon:hover { background: var(--btn-hover); color: var(--text); }
 
   /* Tomato counter */
   .tomato-row {
@@ -321,12 +319,7 @@
     background: var(--focus);
     color: #fff;
   }
-  .btn-save:hover { filter: brightness(1.1); }
-  .btn-cancel {
-    background: var(--btn-bg);
-    color: var(--text-dim);
-  }
-  .btn-cancel:hover { background: var(--btn-hover); color: var(--text); }
+  .btn-primary:hover, .btn-save:hover { filter: brightness(1.1); }
 
   /* Responsive */
   @media (max-width: 480px) {
@@ -362,10 +355,8 @@
   <div class="ring-container">
     <svg class="ring-svg" viewBox="0 0 260 260">
       <circle class="ring-bg" cx="130" cy="130" r="120"/>
-      <circle class="ring-glow" id="ringGlow" cx="130" cy="130" r="120"
-              stroke-dasharray="753.98" stroke-dashoffset="0"/>
-      <circle class="ring-progress" id="ringProgress" cx="130" cy="130" r="120"
-              stroke-dasharray="753.98" stroke-dashoffset="0"/>
+      <circle class="ring-glow" id="ringGlow" cx="130" cy="130" r="120" stroke-dashoffset="0"/>
+      <circle class="ring-progress" id="ringProgress" cx="130" cy="130" r="120" stroke-dashoffset="0"/>
     </svg>
     <div class="timer-content">
       <div class="timer-display" id="timerDisplay">25:00</div>
@@ -385,7 +376,7 @@
     <span class="tomato-icon" id="tomatoIcon">🍅</span>
     <span>×</span>
     <span class="count" id="tomatoCount">0</span>
-    <button class="btn-icon" id="btnSettings" title="设置" style="margin-left: 12px;">⚙</button>
+    <button class="btn btn-icon" id="btnSettings" title="设置" style="margin-left: 12px;">⚙</button>
   </div>
 </div>
 
@@ -395,22 +386,22 @@
     <h3>⚙ 设置</h3>
     <div class="setting-row">
       <label>🎯 专注时长</label>
-      <input type="number" id="setFocus" min="1" max="120" value="25">
+      <input type="number" id="setFocus">
       <span class="setting-unit">分钟</span>
     </div>
     <div class="setting-row">
       <label>☕ 短休时长</label>
-      <input type="number" id="setShortBreak" min="1" max="60" value="5">
+      <input type="number" id="setShortBreak">
       <span class="setting-unit">分钟</span>
     </div>
     <div class="setting-row">
       <label>🌿 长休时长</label>
-      <input type="number" id="setLongBreak" min="1" max="60" value="15">
+      <input type="number" id="setLongBreak">
       <span class="setting-unit">分钟</span>
     </div>
     <div class="setting-row">
       <label>🔄 长休间隔</label>
-      <input type="number" id="setLongInterval" min="1" max="10" value="4">
+      <input type="number" id="setLongInterval">
       <span class="setting-unit">个番茄</span>
     </div>
     <div class="settings-actions">
@@ -431,45 +422,50 @@
     LONG_BREAK: 'longBreak',
   });
 
-  // Mode → CSS class suffix (HTML uses 'focus-mode', CSS uses 'short-mode' for shortBreak, etc.)
-  const MODE_CLASS = {
-    [MODES.FOCUS]:       'focus-mode',
-    [MODES.SHORT_BREAK]: 'short-mode',
-    [MODES.LONG_BREAK]:  'long-mode',
-  };
+  // Everything that varies per mode lives in one table.
+  // cssClass: HTML uses 'focus-mode', CSS uses 'short-mode' for shortBreak, etc.
+  const MODE_CONFIG = Object.freeze({
+    [MODES.FOCUS]: {
+      cssClass:      'focus-mode',
+      cssVar:        '--focus',
+      label:         '🎯 专注',
+      runningLabel:  '🎯 专注中…',
+      completeTitle: '专注时间结束！',
+      completeBody:  '太棒了！休息一下吧 🍅',
+    },
+    [MODES.SHORT_BREAK]: {
+      cssClass:      'short-mode',
+      cssVar:        '--short-break',
+      label:         '☕ 短休',
+      runningLabel:  '☕ 休息中…',
+      completeTitle: '休息结束！',
+      completeBody:  '准备好继续专注了吗？',
+    },
+    [MODES.LONG_BREAK]: {
+      cssClass:      'long-mode',
+      cssVar:        '--long-break',
+      label:         '🌿 长休',
+      runningLabel:  '🌿 放松中…',
+      completeTitle: '长休结束！',
+      completeBody:  '长休结束，元气满满！',
+    },
+  });
 
-  const ALL_MODE_CLASSES = Object.values(MODE_CLASS);
+  const ALL_MODE_CLASSES = Object.values(MODE_CONFIG).map(c => c.cssClass);
 
-  const MODE_LABELS = {
-    [MODES.FOCUS]:       '🎯 专注',
-    [MODES.SHORT_BREAK]: '☕ 短休',
-    [MODES.LONG_BREAK]:  '🌿 长休',
-  };
+  // Every user-editable duration/count: input id, bounds and default in one place.
+  const SETTING_FIELDS = [
+    { key: 'focus',        inputId: 'setFocus',        min: 1, max: 120, def: 25 },
+    { key: 'shortBreak',   inputId: 'setShortBreak',   min: 1, max: 60,  def: 5 },
+    { key: 'longBreak',    inputId: 'setLongBreak',    min: 1, max: 60,  def: 15 },
+    { key: 'longInterval', inputId: 'setLongInterval', min: 1, max: 10,  def: 4 },
+  ];
 
-  const MODE_RUNNING_LABELS = {
-    [MODES.FOCUS]:       '🎯 专注中…',
-    [MODES.SHORT_BREAK]: '☕ 休息中…',
-    [MODES.LONG_BREAK]:  '🌿 放松中…',
-  };
+  const DEFAULT_SETTINGS = Object.freeze(
+    Object.fromEntries(SETTING_FIELDS.map(f => [f.key, f.def]))
+  );
 
-  const COMPLETE_TITLES = {
-    [MODES.FOCUS]:       '专注时间结束！',
-    [MODES.SHORT_BREAK]: '休息结束！',
-    [MODES.LONG_BREAK]:  '长休结束！',
-  };
-
-  const COMPLETE_BODIES = {
-    [MODES.FOCUS]:       '太棒了！休息一下吧 🍅',
-    [MODES.SHORT_BREAK]: '准备好继续专注了吗？',
-    [MODES.LONG_BREAK]:  '长休结束，元气满满！',
-  };
-
-  const DEFAULT_SETTINGS = {
-    focus: 25,
-    shortBreak: 5,
-    longBreak: 15,
-    longInterval: 4,
-  };
+  const STORAGE_KEYS = { SETTINGS: 'pomodoro_settings', TODAY: 'pomodoro_today' };
 
   // ── DOM refs ──────────────────────────────────────────────────
   const timerDisplay = document.getElementById('timerDisplay');
@@ -484,12 +480,20 @@
   const modeTabsContainer = document.getElementById('modeTabs');
   const modeTabsAll  = modeTabsContainer.querySelectorAll('.mode-tab');
   const settingsOverlay = document.getElementById('settingsOverlay');
-  const setFocus       = document.getElementById('setFocus');
-  const setShortBreak  = document.getElementById('setShortBreak');
-  const setLongBreak   = document.getElementById('setLongBreak');
-  const setLongInterval = document.getElementById('setLongInterval');
   const btnSave        = document.getElementById('btnSave');
   const btnCancel      = document.getElementById('btnCancel');
+
+  // Both ring circles are always updated together.
+  const ringCircles = [ringProgress, ringGlow];
+  ringCircles.forEach(c => c.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE));
+
+  // Bounds live only in SETTING_FIELDS; the inputs get them from there.
+  SETTING_FIELDS.forEach(f => {
+    f.input = document.getElementById(f.inputId);
+    f.input.min = f.min;
+    f.input.max = f.max;
+    f.input.value = f.def;
+  });
 
   // ── Audio context ─────────────────────────────────────────────
   let audioCtx = null;
@@ -516,26 +520,35 @@
     } catch (_) { /* audio not available */ }
   }
 
+  // [frequency, duration, delay from start, volume]
+  const ALARM_BEEPS = [
+    [660,  0.2, 0,    0.18],
+    [880,  0.2, 0.22, 0.18],
+    [1100, 0.4, 0.44, 0.2],
+    [880,  0.2, 0.9,  0.15],
+    [1100, 0.3, 1.12, 0.18],
+  ];
+
   function playAlarm() {
     try {
-      const ctx = getAudioCtx();
-      const now = ctx.currentTime;
-      playBeep(660, 0.2, now, 0.18);
-      playBeep(880, 0.2, now + 0.22, 0.18);
-      playBeep(1100, 0.4, now + 0.44, 0.2);
-      playBeep(880, 0.2, now + 0.9, 0.15);
-      playBeep(1100, 0.3, now + 1.12, 0.18);
+      const now = getAudioCtx().currentTime;
+      ALARM_BEEPS.forEach(([freq, duration, delay, vol]) =>
+        playBeep(freq, duration, now + delay, vol));
     } catch (_) { /* audio not available */ }
   }
 
   // ── Notification ──────────────────────────────────────────────
+  function showNotification(title, body) {
+    new Notification(title, { body, icon: '🍅', silent: false });
+  }
+
   function notify(title, body) {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'granted') {
-      new Notification(title, { body, icon: '🍅', silent: false });
+      showNotification(title, body);
     } else if (Notification.permission === 'default') {
       Notification.requestPermission().then(p => {
-        if (p === 'granted') new Notification(title, { body, icon: '🍅', silent: false });
+        if (p === 'granted') showNotification(title, body);
       });
     }
   }
@@ -550,35 +563,36 @@
   let isRunning = false;
 
   // ── Persistence ───────────────────────────────────────────────
+  // localStorage is unavailable in some contexts (private mode, file:// on
+  // certain browsers), so all access goes through these guarded helpers.
+  const storage = {
+    read(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+      return fallback;
+    },
+    write(key, value) {
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+    },
+  };
+
   function loadSettings() {
-    try {
-      const raw = localStorage.getItem('pomodoro_settings');
-      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    } catch (_) {}
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, ...storage.read(STORAGE_KEYS.SETTINGS, null) };
   }
 
   function saveSettings(s) {
-    try { localStorage.setItem('pomodoro_settings', JSON.stringify(s)); } catch (_) {}
+    storage.write(STORAGE_KEYS.SETTINGS, s);
   }
 
   function loadToday() {
-    try {
-      const raw = localStorage.getItem('pomodoro_today');
-      if (raw) {
-        const data = JSON.parse(raw);
-        if (data.date === new Date().toDateString()) return data.count;
-      }
-    } catch (_) {}
-    return 0;
+    const data = storage.read(STORAGE_KEYS.TODAY, null);
+    return data && data.date === new Date().toDateString() ? data.count : 0;
   }
 
   function saveToday(count) {
-    try {
-      localStorage.setItem('pomodoro_today', JSON.stringify({
-        date: new Date().toDateString(), count
-      }));
-    } catch (_) {}
+    storage.write(STORAGE_KEYS.TODAY, { date: new Date().toDateString(), count });
   }
 
   // ── Helpers ───────────────────────────────────────────────────
@@ -592,16 +606,21 @@
     return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
   }
 
-  function getModeClass(mode) {
-    return MODE_CLASS[mode] || MODE_CLASS[MODES.FOCUS];
+  function modeConfig(mode) {
+    return MODE_CONFIG[mode] || MODE_CONFIG[MODES.FOCUS];
+  }
+
+  // Swap an element's mode class, dropping whichever one it had before.
+  function applyModeClass(el, mode, ...extraClasses) {
+    el.classList.remove(...ALL_MODE_CLASSES);
+    el.classList.add(modeConfig(mode).cssClass, ...extraClasses);
   }
 
   // ── Ring update ───────────────────────────────────────────────
   function updateRing() {
     const fraction = totalSeconds > 0 ? remainingSeconds / totalSeconds : 1;
     const offset = RING_CIRCUMFERENCE * (1 - fraction);
-    ringProgress.style.strokeDashoffset = offset;
-    ringGlow.style.strokeDashoffset = offset;
+    ringCircles.forEach(c => { c.style.strokeDashoffset = offset; });
   }
 
   // ── Display update ────────────────────────────────────────────
@@ -614,29 +633,22 @@
 
   // ── Color helpers ─────────────────────────────────────────────
   function getModeColor(mode) {
-    const style = getComputedStyle(document.documentElement);
-    const map = {
-      [MODES.FOCUS]: '--focus', [MODES.SHORT_BREAK]: '--short-break', [MODES.LONG_BREAK]: '--long-break'
-    };
-    return style.getPropertyValue(map[mode] || map[MODES.FOCUS]).trim();
+    return getComputedStyle(document.documentElement)
+      .getPropertyValue(modeConfig(mode).cssVar).trim();
   }
 
   function applyModeColors(mode) {
     const color = getModeColor(mode);
-    ringProgress.style.stroke = color;
-    ringGlow.style.stroke = color;
+    ringCircles.forEach(c => { c.style.stroke = color; });
 
-    const modeClass = getModeClass(mode);
-    document.querySelectorAll('.btn-primary, .mode-tab.active').forEach(el => {
-      el.classList.remove(...ALL_MODE_CLASSES);
-      el.classList.add(modeClass);
-    });
+    document.querySelectorAll('.btn-primary, .mode-tab.active')
+      .forEach(el => applyModeClass(el, mode));
   }
 
   // ── Mode switching ────────────────────────────────────────────
   function setMode(mode) {
     // Guard against invalid mode strings
-    if (!MODE_CLASS[mode]) mode = MODES.FOCUS;
+    if (!MODE_CONFIG[mode]) mode = MODES.FOCUS;
 
     currentMode = mode;
     totalSeconds = settings[mode] * 60;
@@ -644,22 +656,23 @@
     stopTimer();
     // stopTimer() already calls updateDisplay() and updateBtnAppearance()
 
-    timerLabel.textContent = MODE_LABELS[mode] || '';
+    timerLabel.textContent = modeConfig(mode).label;
 
     modeTabsAll.forEach(t => {
       t.classList.remove('active', ...ALL_MODE_CLASSES);
-      if (t.dataset.mode === mode) {
-        t.classList.add('active', getModeClass(mode));
-      }
+      if (t.dataset.mode === mode) applyModeClass(t, mode, 'active');
     });
 
     applyModeColors(mode);
   }
 
+  function setTabsDisabled(disabled) {
+    modeTabsAll.forEach(t => { t.disabled = disabled; });
+  }
+
   // ── Button appearance ─────────────────────────────────────────
   function updateBtnAppearance() {
-    btnStart.classList.remove(...ALL_MODE_CLASSES);
-    btnStart.classList.add(getModeClass(currentMode));
+    applyModeClass(btnStart, currentMode);
     btnStart.textContent = isRunning ? '⏸ 暂停' : '▶ 开始';
   }
 
@@ -669,9 +682,9 @@
 
     isRunning = true;
     updateBtnAppearance();
-    timerLabel.textContent = MODE_RUNNING_LABELS[currentMode] || '';
+    timerLabel.textContent = modeConfig(currentMode).runningLabel;
 
-    modeTabsAll.forEach(t => t.disabled = true);
+    setTabsDisabled(true);
 
     timerInterval = setInterval(() => {
       remainingSeconds--;
@@ -692,9 +705,9 @@
     }
     isRunning = false;
 
-    timerLabel.textContent = MODE_LABELS[currentMode] || '';
+    timerLabel.textContent = modeConfig(currentMode).label;
 
-    modeTabsAll.forEach(t => t.disabled = false);
+    setTabsDisabled(false);
 
     updateBtnAppearance();
     updateDisplay();
@@ -720,8 +733,8 @@
     stopTimer();
     playAlarm();
 
-    notify(COMPLETE_TITLES[currentMode] || '时间到！',
-           COMPLETE_BODIES[currentMode] || '');
+    const { completeTitle, completeBody } = modeConfig(currentMode);
+    notify(completeTitle, completeBody);
 
     if (currentMode === MODES.FOCUS) {
       completedPomodoros++;
@@ -768,11 +781,12 @@
   });
 
   // ── Settings ──────────────────────────────────────────────────
+  function fillSettingInputs(values) {
+    SETTING_FIELDS.forEach(f => { f.input.value = values[f.key]; });
+  }
+
   function openSettings() {
-    setFocus.value = settings.focus;
-    setShortBreak.value = settings.shortBreak;
-    setLongBreak.value = settings.longBreak;
-    setLongInterval.value = settings.longInterval;
+    fillSettingInputs(settings);
     settingsOverlay.classList.add('open');
   }
 
@@ -781,18 +795,12 @@
   }
 
   function applySettings() {
-    settings = {
-      focus:       clamp(setFocus.value, 1, 120, 25),
-      shortBreak:  clamp(setShortBreak.value, 1, 60, 5),
-      longBreak:   clamp(setLongBreak.value, 1, 60, 15),
-      longInterval: clamp(setLongInterval.value, 1, 10, 4),
-    };
+    settings = Object.fromEntries(SETTING_FIELDS.map(f =>
+      [f.key, clamp(f.input.value, f.min, f.max, f.def)]
+    ));
 
-    // Update inputs to clamped values
-    setFocus.value       = settings.focus;
-    setShortBreak.value  = settings.shortBreak;
-    setLongBreak.value   = settings.longBreak;
-    setLongInterval.value = settings.longInterval;
+    // Reflect the clamped values back into the inputs
+    fillSettingInputs(settings);
 
     saveSettings(settings);
     totalSeconds = settings[currentMode] * 60;
