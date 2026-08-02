@@ -420,56 +420,34 @@
   </div>
 </div>
 
+<script src="src/core.js"></script>
 <script>
 (function() {
-  // ── Constants ──────────────────────────────────────────────────
-  const RING_CIRCUMFERENCE = 2 * Math.PI * 120; // ≈753.98
-
-  const MODES = Object.freeze({
-    FOCUS: 'focus',
-    SHORT_BREAK: 'shortBreak',
-    LONG_BREAK: 'longBreak',
-  });
-
-  // Mode → CSS class suffix (HTML uses 'focus-mode', CSS uses 'short-mode' for shortBreak, etc.)
-  const MODE_CLASS = {
-    [MODES.FOCUS]:       'focus-mode',
-    [MODES.SHORT_BREAK]: 'short-mode',
-    [MODES.LONG_BREAK]:  'long-mode',
-  };
-
-  const ALL_MODE_CLASSES = Object.values(MODE_CLASS);
-
-  const MODE_LABELS = {
-    [MODES.FOCUS]:       '🎯 专注',
-    [MODES.SHORT_BREAK]: '☕ 短休',
-    [MODES.LONG_BREAK]:  '🌿 长休',
-  };
-
-  const MODE_RUNNING_LABELS = {
-    [MODES.FOCUS]:       '🎯 专注中…',
-    [MODES.SHORT_BREAK]: '☕ 休息中…',
-    [MODES.LONG_BREAK]:  '🌿 放松中…',
-  };
-
-  const COMPLETE_TITLES = {
-    [MODES.FOCUS]:       '专注时间结束！',
-    [MODES.SHORT_BREAK]: '休息结束！',
-    [MODES.LONG_BREAK]:  '长休结束！',
-  };
-
-  const COMPLETE_BODIES = {
-    [MODES.FOCUS]:       '太棒了！休息一下吧 🍅',
-    [MODES.SHORT_BREAK]: '准备好继续专注了吗？',
-    [MODES.LONG_BREAK]:  '长休结束，元气满满！',
-  };
-
-  const DEFAULT_SETTINGS = {
-    focus: 25,
-    shortBreak: 5,
-    longBreak: 15,
-    longInterval: 4,
-  };
+  // ── Shared core logic (pure, DOM-independent — see src/core.js) ─
+  const {
+    RING_CIRCUMFERENCE,
+    MODES,
+    MODE_CLASS,
+    ALL_MODE_CLASSES,
+    MODE_LABELS,
+    MODE_RUNNING_LABELS,
+    COMPLETE_TITLES,
+    COMPLETE_BODIES,
+    DEFAULT_SETTINGS,
+    SETTINGS_STORAGE_KEY,
+    TODAY_STORAGE_KEY,
+    clamp,
+    formatTime,
+    getModeClass,
+    normalizeMode,
+    computeRingOffset,
+    parseSettings,
+    serializeSettings,
+    clampSettings,
+    parseToday,
+    serializeToday,
+    nextModeAfterComplete,
+  } = window.PomodoroCore;
 
   // ── DOM refs ──────────────────────────────────────────────────
   const timerDisplay = document.getElementById('timerDisplay');
@@ -552,54 +530,35 @@
   // ── Persistence ───────────────────────────────────────────────
   function loadSettings() {
     try {
-      const raw = localStorage.getItem('pomodoro_settings');
-      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    } catch (_) {}
-    return { ...DEFAULT_SETTINGS };
+      return parseSettings(localStorage.getItem(SETTINGS_STORAGE_KEY));
+    } catch (_) {
+      return { ...DEFAULT_SETTINGS };
+    }
   }
 
   function saveSettings(s) {
-    try { localStorage.setItem('pomodoro_settings', JSON.stringify(s)); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(s)); } catch (_) {}
   }
 
   function loadToday() {
     try {
-      const raw = localStorage.getItem('pomodoro_today');
-      if (raw) {
-        const data = JSON.parse(raw);
-        if (data.date === new Date().toDateString()) return data.count;
-      }
-    } catch (_) {}
-    return 0;
+      return parseToday(localStorage.getItem(TODAY_STORAGE_KEY), new Date().toDateString());
+    } catch (_) {
+      return 0;
+    }
   }
 
   function saveToday(count) {
     try {
-      localStorage.setItem('pomodoro_today', JSON.stringify({
-        date: new Date().toDateString(), count
-      }));
+      localStorage.setItem(TODAY_STORAGE_KEY, serializeToday(count, new Date().toDateString()));
     } catch (_) {}
   }
 
-  // ── Helpers ───────────────────────────────────────────────────
-  function clamp(val, min, max, fallback) {
-    return Math.max(min, Math.min(max, parseInt(val) || fallback));
-  }
-
-  function formatTime(secs) {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-  }
-
-  function getModeClass(mode) {
-    return MODE_CLASS[mode] || MODE_CLASS[MODES.FOCUS];
-  }
+  // ── Helpers (clamp, formatTime, getModeClass imported from core) ─
 
   // ── Ring update ───────────────────────────────────────────────
   function updateRing() {
-    const fraction = totalSeconds > 0 ? remainingSeconds / totalSeconds : 1;
-    const offset = RING_CIRCUMFERENCE * (1 - fraction);
+    const offset = computeRingOffset(remainingSeconds, totalSeconds);
     ringProgress.style.strokeDashoffset = offset;
     ringGlow.style.strokeDashoffset = offset;
   }
@@ -636,7 +595,7 @@
   // ── Mode switching ────────────────────────────────────────────
   function setMode(mode) {
     // Guard against invalid mode strings
-    if (!MODE_CLASS[mode]) mode = MODES.FOCUS;
+    mode = normalizeMode(mode);
 
     currentMode = mode;
     totalSeconds = settings[mode] * 60;
@@ -730,12 +689,9 @@
       tomatoIcon.classList.add('popping');
       setTimeout(() => tomatoIcon.classList.remove('popping'), 500);
 
-      // Guard: only trigger long break when count > 0 and modulo yields 0
-      const isLongBreak = completedPomodoros > 0
-        && completedPomodoros % settings.longInterval === 0;
-      setMode(isLongBreak ? MODES.LONG_BREAK : MODES.SHORT_BREAK);
+      setMode(nextModeAfterComplete(currentMode, completedPomodoros, settings.longInterval));
     } else {
-      setMode(MODES.FOCUS);
+      setMode(nextModeAfterComplete(currentMode, completedPomodoros, settings.longInterval));
     }
   }
 
@@ -781,12 +737,12 @@
   }
 
   function applySettings() {
-    settings = {
-      focus:       clamp(setFocus.value, 1, 120, 25),
-      shortBreak:  clamp(setShortBreak.value, 1, 60, 5),
-      longBreak:   clamp(setLongBreak.value, 1, 60, 15),
-      longInterval: clamp(setLongInterval.value, 1, 10, 4),
-    };
+    settings = clampSettings({
+      focus: setFocus.value,
+      shortBreak: setShortBreak.value,
+      longBreak: setLongBreak.value,
+      longInterval: setLongInterval.value,
+    });
 
     // Update inputs to clamped values
     setFocus.value       = settings.focus;
