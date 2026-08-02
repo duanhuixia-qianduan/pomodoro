@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>🍅 番茄钟</title>
 <style>
   :root {
@@ -550,10 +551,20 @@
   let isRunning = false;
 
   // ── Persistence ───────────────────────────────────────────────
+  function sanitizeSettings(raw) {
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    return {
+      focus:        clamp(src.focus, 1, 120, DEFAULT_SETTINGS.focus),
+      shortBreak:   clamp(src.shortBreak, 1, 60, DEFAULT_SETTINGS.shortBreak),
+      longBreak:    clamp(src.longBreak, 1, 60, DEFAULT_SETTINGS.longBreak),
+      longInterval: clamp(src.longInterval, 1, 10, DEFAULT_SETTINGS.longInterval),
+    };
+  }
+
   function loadSettings() {
     try {
       const raw = localStorage.getItem('pomodoro_settings');
-      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      if (raw) return sanitizeSettings(JSON.parse(raw));
     } catch (_) {}
     return { ...DEFAULT_SETTINGS };
   }
@@ -567,7 +578,9 @@
       const raw = localStorage.getItem('pomodoro_today');
       if (raw) {
         const data = JSON.parse(raw);
-        if (data.date === new Date().toDateString()) return data.count;
+        if (data && typeof data === 'object' && data.date === new Date().toDateString()) {
+          return clamp(data.count, 0, 9999, 0);
+        }
       }
     } catch (_) {}
     return 0;
@@ -583,7 +596,8 @@
 
   // ── Helpers ───────────────────────────────────────────────────
   function clamp(val, min, max, fallback) {
-    return Math.max(min, Math.min(max, parseInt(val) || fallback));
+    const n = parseInt(val, 10);
+    return Math.max(min, Math.min(max, Number.isFinite(n) ? n : fallback));
   }
 
   function formatTime(secs) {
@@ -782,10 +796,10 @@
 
   function applySettings() {
     settings = {
-      focus:       clamp(setFocus.value, 1, 120, 25),
-      shortBreak:  clamp(setShortBreak.value, 1, 60, 5),
-      longBreak:   clamp(setLongBreak.value, 1, 60, 15),
-      longInterval: clamp(setLongInterval.value, 1, 10, 4),
+      focus:       clamp(setFocus.value, 1, 120, DEFAULT_SETTINGS.focus),
+      shortBreak:  clamp(setShortBreak.value, 1, 60, DEFAULT_SETTINGS.shortBreak),
+      longBreak:   clamp(setLongBreak.value, 1, 60, DEFAULT_SETTINGS.longBreak),
+      longInterval: clamp(setLongInterval.value, 1, 10, DEFAULT_SETTINGS.longInterval),
     };
 
     // Update inputs to clamped values
